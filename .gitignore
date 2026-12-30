@@ -1,0 +1,19 @@
+# game files and built files: never publish these
+*.pack
+*.sbfres
+*.sbactorpack
+*.sbeventpack
+*.smubin
+*.bars
+*.bfstm
+*.shksc
+*.sbyml
+*.srsizetable
+*.mp4
+*.exe
+*.zip
+installer/payload/
+installer/build/
+*_out/
+*backup*/
+__pycache__/

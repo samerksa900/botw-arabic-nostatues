@@ -1,0 +1,1 @@
+python build_hesham.py "../hesham_installer/payload/Arabic_Hesham/romfs/Pack/Bootup_USen.pack" "old_translation_backup/Bootup_EUen.pack" "$APPDATA/Cemu/graphicPacks/BreathOfTheWild_NoStatues/content/Pack/Bootup_EUen.pack" "hesham_out/Bootup_EUen.pack" "hesham_out/report.txt"
