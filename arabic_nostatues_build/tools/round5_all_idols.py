@@ -9,7 +9,7 @@ UP=["TwnObj_GoddesStatue_A_01","TwnObj_GoddesStatue_A_02","TwnObj_GoddesStatue_A
 KEEP={"Obj_CursedStatue","FldObj_RuinStatueKnightSword_B_01"}   # shrine quest target (must be shot with an arrow); a lone sword that a quest wants photographed
 raw=oead.yaz0.decompress(open(C+r"\Actor\ActorInfo.product.sbyml","rb").read()); B=oead.byml.from_binary(raw)
 names=[str(a["name"]) for a in B["Actors"]]
-HIDE=[n for n in names if re.search(r"Statue|HorseMonument",n) and not n.startswith("NPC") and n not in KEEP and n not in UP]
+HIDE=[n for n in names if re.search(r"Statue|HorseMonument|TravelersGuardianDeity|Magnetic_Fld_01",n) and not n.startswith("NPC") and n not in KEEP and n not in UP]
 rp=C+r"\System\Resource\ResourceSizeTable.product.srsizetable"; R=rstb.util.read_rstb(rp,be=True); calc=rstb.SizeCalculator()
 def setsize(n,data,ext):
     need=calc.calculate_file_size_with_ext(data,True,ext)

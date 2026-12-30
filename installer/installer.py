@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
-"""مثبت مود التعريب + حذف الأصنام لزيلدا BotW على Cemu (نسخة EU)."""
-import os, re, sys, shutil, subprocess, datetime
+"""مثبت مود التعريب + حذف الأصنام لزيلدا BotW على Cemu (نسخة EU).
+التطبيق ما فيه ملفات من اللعبة: فيه فروقات فقط (patch.zip) يركبها على نسخة اللعبة الموجودة عند المستخدم."""
+import html, json, os, queue, re, sys, shutil, subprocess, datetime, threading, zipfile
 import tkinter as tk
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, messagebox, ttk
+import patchlib
 
 PACK = "BreathOfTheWild_Arabic_NoStatues"
 ENTRY = f"graphicPacks/{PACK}/rules.txt"
@@ -16,9 +18,27 @@ def rtl(t):
 TITLE = "مثبت مود التعريب وحذف الأصنام - زيلدا"
 
 
-def payload_dir():
+def patch_file():
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-    return os.path.join(base, "payload", PACK)
+    return os.path.join(base, "patch.zip")
+
+
+def game_titles(d, extra=""):
+    """game / update / DLC folders: from the folder the user chose, Cemu's game list and Cemu's own storage (mlc01)"""
+    try: t = read_settings(d)[1]
+    except OSError: t = ""
+    paths = [html.unescape(x).strip() for x in re.findall(r"<Entry>([^<]+)</Entry>", t)]
+    mlc = re.search(r"<mlc_path>([^<]+)</mlc_path>", t)
+    mlc = html.unescape(mlc[1]).strip() if mlc else os.path.join(d, "mlc01")
+    near = [os.path.join(mlc, "usr", "title", a, "101c9500") for a in ("0005000e", "0005000c", "00050000")]
+    for x in paths:                     # a listed game may be a folder or its .rpx; the update and DLC are often beside it
+        if x.lower().endswith((".rpx", ".elf")): x = os.path.dirname(os.path.dirname(x))
+        near += [x, os.path.dirname(x)] if patchlib.title_of(x) in patchlib.ROLES else []
+    found = {}
+    for roots, depth in (([extra] if extra else [], 3), (near, 1), (paths, 3)):
+        for k, v in patchlib.find_titles([x for x in roots if os.path.isdir(x)], depth).items(): found.setdefault(k, []).extend(x for x in v if x not in found.get(k, []))
+        if len(found) == 3: break
+    return found
 
 
 def default_cemu_dir():
@@ -92,6 +112,7 @@ class App(tk.Tk):
         f, fb, fs = ("Segoe UI", 12), ("Segoe UI", 16, "bold"), ("Segoe UI", 10)
         fg, mute = "#f2f4f8", "#a8b3c7"
         self.dir = tk.StringVar(value=default_cemu_dir())
+        self.game = tk.StringVar(); self.q = queue.Queue(); self.busy = False
 
         tk.Label(self, text="زيلدا: نفس البرية — تعريب + حذف الأصنام", font=fb, bg="#1e2430", fg=fg).pack(anchor="e")
         tk.Label(self, text=rtl("يثبت تعريب هشام، ويحذف التماثيل والجنيات الكبيرة وذكرى التمثال، ويغير الكلمات الدينية.\nللنسخة الأوروبية (EU) من اللعبة على محاكي Cemu."),
@@ -104,10 +125,18 @@ class App(tk.Tk):
                  bg="#2a3240", fg=fg, insertbackground=fg).pack(side="left", padx=8, ipady=4)
         tk.Label(row, text=rtl("مجلد إعدادات Cemu:"), font=fs, bg="#1e2430", fg=mute).pack(side="left")
 
+        row = tk.Frame(self, bg="#1e2430"); row.pack(fill="x", pady=(8, 0))
+        tk.Button(row, text="تغيير", font=fs, command=self.pick_game, relief="flat", bg="#3a4456", fg=fg,
+                  activebackground="#4a5670", padx=10).pack(side="left")
+        tk.Entry(row, textvariable=self.game, font=fs, width=44, justify="left", relief="flat",
+                 bg="#2a3240", fg=fg, insertbackground=fg).pack(side="left", padx=8, ipady=4)
+        tk.Label(row, text=rtl("مجلد اللعبة (اختياري):"), font=fs, bg="#1e2430", fg=mute).pack(side="left")
+        self.bar = ttk.Progressbar(self, maximum=100)
+
         self.status = tk.Label(self, text="", font=f, bg="#1e2430", fg=fg, justify="right")
         self.status.pack(anchor="e", pady=14)
 
-        btns = tk.Frame(self, bg="#1e2430"); btns.pack(fill="x")
+        self.btns = btns = tk.Frame(self, bg="#1e2430"); btns.pack(fill="x")
         tk.Button(btns, text="تثبيت", font=fb, width=10, command=self.install, relief="flat", bg="#2f9e6a", fg="white",
                   activebackground="#38b97c").pack(side="right")
         tk.Button(btns, text="إزالة", font=f, width=8, command=self.uninstall, relief="flat", bg="#a8423f", fg="white",
@@ -124,6 +153,11 @@ class App(tk.Tk):
         if d:
             self.dir.set(os.path.normpath(d)); self.refresh()
 
+    def pick_game(self):
+        d = filedialog.askdirectory(title="اختر المجلد الذي فيه اللعبة والتحديث")
+        if d:
+            self.game.set(os.path.normpath(d))
+
     def refresh(self):
         d = self.cdir()
         if not d or not os.path.isfile(os.path.join(d, "settings.xml")):
@@ -137,10 +171,12 @@ class App(tk.Tk):
             self.status.config(text="المود غير مثبت", fg="#a8b3c7")
 
     def check(self):
+        if self.busy:
+            return None
         d = self.cdir()
         if not os.path.isfile(os.path.join(d, "settings.xml")):
             messagebox.showerror(TITLE, "لم أجد ملف settings.xml في هذا المجلد."); return None
-        if cemu_running():
+        if cemu_running() and "--auto" not in sys.argv:
             messagebox.showwarning(TITLE, "أغلق محاكي Cemu أولا ثم حاول مرة ثانية."); return None
         return d
 
@@ -148,17 +184,51 @@ class App(tk.Tk):
         d = self.check()
         if not d:
             return
+        self.busy = True; self.bar.pack(fill="x", pady=(0, 14), before=self.btns)
+        self.status.config(text=rtl("أبحث عن ملفات اللعبة..."), fg="#f2f4f8")
+        threading.Thread(target=self.work, args=(d, self.game.get().strip().strip('"')), daemon=True).start()
+        self.poll()
+
+    def work(self, d, extra):
+        tmp = os.path.join(d, "graphicPacks", PACK + ".new")
         try:
+            t = game_titles(d, extra)
+            if "game" not in t or "update" not in t:
+                miss = " و".join(n for k, n in (("game", "اللعبة"), ("update", "التحديث")) if k not in t)
+                raise LookupError(f"لم أجد: {miss} (النسخة الأوروبية).\n\nاختر من خانة «مجلد اللعبة» المجلد الذي فيه اللعبة والتحديث.\n"
+                                  "لازم تكون الملفات مفكوكة (مجلدات code و content و meta). ملفات WUA و WUX لا تعمل.")
+            shutil.rmtree(tmp, ignore_errors=True)
+            with zipfile.ZipFile(patch_file()) as z:
+                skipped = patchlib.build(json.loads(z.read("manifest.json")), lambda n: z.read(str(n)), t, tmp,
+                                         lambda i, n, name: self.q.put(("step", i * 100 // n)))
             dst = os.path.join(d, "graphicPacks", PACK)
             if os.path.isdir(dst):
                 shutil.rmtree(dst)
-            shutil.copytree(payload_dir(), dst)
-            p, t = read_settings(d)
-            write_settings(p, set_enabled(t, True))
+            os.rename(tmp, dst)
+            p, x = read_settings(d); write_settings(p, set_enabled(x, True))
+            self.q.put(("done", len(skipped)))
+        except LookupError as e:
+            self.q.put(("fail", str(e)))
+        except RuntimeError as e:
+            self.q.put(("fail", f"ملفات اللعبة عندك مختلفة عن المطلوب.\nالمطلوب: النسخة الأوروبية مع تحديث v208، بدون تعديل على ملفاتها.\n\n{e}"))
         except Exception as e:
-            messagebox.showerror(TITLE, f"صار خطأ أثناء التثبيت:\n{e}"); return
-        self.refresh()
-        messagebox.showinfo(TITLE, "تم التثبيت ✔\n\nشغل Cemu ثم اللعبة.\nحزمة «No Statues» القديمة أُطفئت لأن هذه الحزمة تشملها.")
+            self.q.put(("fail", f"صار خطأ أثناء التثبيت:\n{e}"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def poll(self):
+        while not self.q.empty():
+            kind, v = self.q.get()
+            if kind == "step":
+                self.bar["value"] = v; self.status.config(text=rtl(f"أركب التعديلات على ملفات لعبتك... {v}%")); continue
+            self.busy = False; self.bar.pack_forget(); self.refresh(); self.result = (kind, v)
+            if "--auto" in sys.argv: self.destroy(); return
+            if kind == "fail": messagebox.showerror(TITLE, v)
+            else:
+                note = "\n\nلم أجد إضافة DLC، فتركت تعديلات خريطتها." if v else ""
+                messagebox.showinfo(TITLE, "تم التثبيت ✔\n\nشغل Cemu ثم اللعبة.\nحزمة «No Statues» القديمة أُطفئت لأن هذه الحزمة تشملها." + note)
+            return
+        self.after(100, self.poll)
 
     def uninstall(self):
         d = self.check()
@@ -191,4 +261,9 @@ if __name__ == "__main__":
             app.update(); x, y = app.winfo_rootx(), app.winfo_rooty()
             ImageGrab.grab((x, y, x + app.winfo_width(), y + app.winfo_height())).save(sys.argv[-1]); app.destroy()
         app.after(800, snap)
-    app.mainloop()
+    if "--auto" in sys.argv:        # used only for testing: --auto CEMU_DIR GAME_DIR RESULT_FILE
+        a = sys.argv[sys.argv.index("--auto") + 1:]
+        app.dir.set(a[0]); app.game.set(a[1]); app.after(200, app.install); app.mainloop()
+        open(a[2], "w", encoding="utf-8").write(repr(getattr(app, "result", None)))
+    else:
+        app.mainloop()
