@@ -91,6 +91,18 @@ def set_enabled(text, enable):
     return text
 
 
+def stop_conflicts(d):
+    """a pack with "default = true" runs even without an entry in settings.xml, so it is turned off in its own rules.txt"""
+    for n in CONFLICTS:
+        p = os.path.join(d, "graphicPacks", n, "rules.txt")
+        if not os.path.isfile(p): continue
+        with open(p, "rb") as f: old = f.read()
+        new = re.sub(rb"(?im)^([ \t]*default[ \t]*=[ \t]*)(true|1)\b", rb"\g<1>false", old)
+        if new != old:
+            if not os.path.exists(p + ".before_off"): shutil.copy2(p, p + ".before_off")
+            with open(p, "wb") as f: f.write(new)
+
+
 def is_installed(d):
     if not d:
         return False, False
@@ -205,7 +217,7 @@ class App(tk.Tk):
             if os.path.isdir(dst):
                 shutil.rmtree(dst)
             os.rename(tmp, dst)
-            p, x = read_settings(d); write_settings(p, set_enabled(x, True))
+            p, x = read_settings(d); write_settings(p, set_enabled(x, True)); stop_conflicts(d)
             self.q.put(("done", len(skipped)))
         except LookupError as e:
             self.q.put(("fail", str(e)))
