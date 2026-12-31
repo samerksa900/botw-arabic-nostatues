@@ -40,3 +40,17 @@ lwz r11, 0(r27)
 blr
 
 0x0360F638 = bla _ArabicNumberFlip ; replaced instruction: lwz r11,0(r27)
+
+; Hidden statues have no model. When the game swaps the near and far copy of a big statue (PlacementLOD) it reads the
+; model at 0x330(actor) without the null check it does everywhere else, and crashes. With no model, skip to 0x037B03E8.
+_NoModelCheck:
+lwz r6, 0x330(r30)
+cmpwi r6, 0
+bne _NoModelExit
+mflr r6
+addi r6, r6, 0x140
+mtlr r6
+_NoModelExit:
+blr
+
+0x037B02A4 = bla _NoModelCheck ; replaced instruction: lwz r6,0x330(r30)
